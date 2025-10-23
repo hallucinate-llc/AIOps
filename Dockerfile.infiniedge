@@ -1,0 +1,72 @@
+# Dockerfile for AIOps - AI Operations Platform
+FROM python:3.11-slim
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create app user
+RUN useradd -m -s /bin/bash aiops
+
+WORKDIR /app
+
+# Install Python dependencies
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir \
+    fastapi \
+    uvicorn \
+    pandas \
+    numpy \
+    scikit-learn \
+    redis \
+    psycopg2-binary \
+    requests \
+    asyncio \
+    aioredis
+
+# Copy application code
+COPY --chown=aiops:aiops . .
+
+# Install any additional requirements from the demo folders
+RUN if [ -f demo/anomaly-llm-faiss/requirements.txt ]; then \
+      pip install --no-cache-dir -r demo/anomaly-llm-faiss/requirements.txt; \
+    fi && \
+    if [ -f demo/anomaly_isolation_forest/requirements.txt ]; then \
+      pip install --no-cache-dir -r demo/anomaly_isolation_forest/requirements.txt; \
+    fi
+
+# Create necessary directories
+RUN mkdir -p data logs && chown -R aiops:aiops /app
+
+USER aiops
+
+EXPOSE 8001 8002
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD curl -f http://localhost:8001/health || exit 1
+
+# Create startup script
+RUN echo '#!/bin/bash' > start.sh && \
+    echo 'set -e' >> start.sh && \
+    echo 'echo "Starting AIOps Platform..."' >> start.sh && \
+    echo '' >> start.sh && \
+    echo '# Start anomaly detection service' >> start.sh && \
+    echo 'cd demo/anomaly_isolation_forest' >> start.sh && \
+    echo 'uvicorn app.main:app --host 0.0.0.0 --port 8001 &' >> start.sh && \
+    echo 'cd ../..' >> start.sh && \
+    echo '' >> start.sh && \
+    echo '# Start LLM processing service' >> start.sh && \
+    echo 'cd demo/anomaly-llm-faiss' >> start.sh && \
+    echo 'uvicorn app.main:app --host 0.0.0.0 --port 8002 &' >> start.sh && \
+    echo 'cd ../..' >> start.sh && \
+    echo '' >> start.sh && \
+    echo 'sleep 5' >> start.sh && \
+    echo 'echo "AIOps services started"' >> start.sh && \
+    echo 'tail -f /dev/null' >> start.sh && \
+    chmod +x start.sh
+
+CMD ["./start.sh"]
